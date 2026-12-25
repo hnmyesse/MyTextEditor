@@ -1,0 +1,35 @@
+MyTextEditor — Step 12 testing
+
+Build the terminal version:
+    make clean
+    make
+    ./editor
+
+Build the GTK version (GTK 4 development files required):
+    make gui
+    ./gui_editor
+
+Run the UTF-8 core regression tests:
+    make test-utf8
+
+Manual GTK checklist:
+    1. Ctrl+N/O/S/Shift+S/W/Q and the File menu.
+    2. Ctrl+X/C/V and toolbar Cut/Copy/Paste.
+    3. Ctrl+Z/Y and toolbar Undo/Redo.
+    4. Move the cursor and confirm status line/column updates.
+    5. Add more than 10 lines and scroll; check gutter line numbers.
+    6. Find text with and without Match case; confirm search wraps.
+    7. Replace Next and Replace All; Undo should restore the previous text.
+    8. Edit a document and wait at least 30 seconds; confirm recovery file is created.
+    9. Restart and accept recovery; confirm recovered text appears.
+   10. Edit a document and try New, Open, Close, Exit and the window close button;
+       Cancel must keep the document, Discard must continue.
+   11. Type/paste accented Latin, Arabic and CJK text; test cursor movement,
+       Backspace, Delete, copy, paste, save and reopen.
+   12. Test both White Mode and Dark Mode.
+
+Important verification note:
+The current development container has no GTK 4 or ncurses development packages,
+so it cannot build or launch the full GUI/terminal applications here. The shared
+core modules compile with -Wall -Wextra, and `make test-utf8` passes here.
+The GTK and terminal builds plus the manual checklist must be run on the Ubuntu VM.

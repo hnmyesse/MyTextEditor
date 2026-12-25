@@ -1,0 +1,19 @@
+English: Hello World!
+
+French: Bonjour, étudiant, ça va ? Noël, français, été.
+
+Arabic: مرحبا بالعالم، كيف حالك؟
+
+Chinese: 你好，世界！
+
+Symbols: @ # $ % & * + - = / \ < > ! ?
+
+Numbers: 1234567890
+
+Tabs: First	Second	Third
+
+Multiline:
+Line 1
+Line 2
+Line 3
+Line 4

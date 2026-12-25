@@ -1,0 +1,38 @@
+Step 12 — Improve the editor
+
+12.1 GTK keyboard shortcuts
+- Ctrl+N New, Ctrl+O Open, Ctrl+S Save, Ctrl+Shift+S Save As
+- Ctrl+W Close, Ctrl+Q Exit, Ctrl+X/C/V Cut/Copy/Paste
+- Ctrl+Z/Y Undo/Redo, Ctrl+A Select All, Ctrl+F Find, Ctrl+H Replace
+
+12.2 Toolbar
+- Added New, Open, Save, Undo, Redo, Cut, Copy, Paste and Find buttons.
+
+12.3 Status bar
+- Displays current line, column, filename and Saved/Modified state.
+
+12.4 Line numbers
+- Added a separate GTK drawing-area gutter with line numbers and vertical-scroll synchronization.
+
+12.5 Search and replace
+- Find wraps to the beginning of the document.
+- Added Match case option.
+- Added Replace Next and Replace All.
+- Replacement operations are grouped for shared undo.
+
+12.6 Autosave and recovery
+- Writes a recovery copy every 30 seconds while the document is modified.
+- Offers recovery on startup and removes recovery data after successful save or discard.
+
+12.7 UTF-8 handling
+- Shared cursor positions remain byte offsets, while left/right/backspace/delete operate on complete UTF-8 code points.
+- GTK status column reports character positions.
+
+12.8 Unsaved-changes confirmation
+- New, Open, Close, Exit and window close ask before discarding modified text.
+- Cancel keeps the current document open.
+
+Verification note:
+- editor.c, file.c and gui_globals.c compile cleanly in the available environment.
+- UTF-8 backspace/delete/cursor regression test passes.
+- GTK 4 and ncurses development packages are not installed in this environment, so final GUI/terminal build and runtime verification must be performed on the Ubuntu VM.

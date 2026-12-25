@@ -1,0 +1,1270 @@
+
+#include "gui.h"
+
+#include <gtk/gtk.h>
+#include <string.h>
+
+/* =========================================
+   GLOBAL VARIABLES
+   ========================================= */
+
+static GtkWidget *text_view;
+static GtkWidget *main_window;
+static GFile *current_file = NULL;
+static GPtrArray *menu_popovers = NULL;
+static GPtrArray *menu_item_buttons = NULL;
+
+/* =========================================
+   HELPER FUNCTIONS
+   ========================================= */
+
+static GtkTextBuffer *get_buffer(void)
+{
+    return gtk_text_view_get_buffer(
+        GTK_TEXT_VIEW(text_view)
+    );
+}
+
+static void update_title(void)
+{
+    if (current_file != NULL)
+    {
+        char *name = g_file_get_basename(current_file);
+
+        char *title = g_strdup_printf(
+            "MyTextEditor - %s", name
+        );
+
+        gtk_window_set_title(
+            GTK_WINDOW(main_window), title
+        );
+
+        g_free(name);
+        g_free(title);
+    }
+    else
+    {
+        gtk_window_set_title(
+            GTK_WINDOW(main_window), "MyTextEditor"
+        );
+    }
+}
+
+/* =========================================
+   FILE MENU
+   ========================================= */
+
+/* NEW */
+
+static void new_document(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+    (void)data;
+
+    gtk_text_buffer_set_text(get_buffer(), "", -1);
+
+    g_clear_object(&current_file);
+
+    update_title();
+}
+
+/* OPEN RESPONSE */
+
+static void open_file_response(
+    GtkNativeDialog *dialog,
+    int response,
+    gpointer data)
+{
+    (void)data;
+
+    if (response == GTK_RESPONSE_ACCEPT)
+    {
+        GFile *file = gtk_file_chooser_get_file(
+            GTK_FILE_CHOOSER(dialog)
+        );
+
+        if (file != NULL)
+        {
+            char *contents = NULL;
+            gsize length = 0;
+            GError *error = NULL;
+
+            if (g_file_load_contents(
+                    file, NULL, &contents,
+                    &length, NULL, &error))
+            {
+                gtk_text_buffer_set_text(
+                    get_buffer(),
+                    contents,
+                    (gint)length
+                );
+
+                g_set_object(&current_file, file);
+
+                update_title();
+
+                g_free(contents);
+            }
+            else
+            {
+                g_warning(
+                    "Open failed: %s", error->message
+                );
+
+                g_clear_error(&error);
+            }
+
+            g_object_unref(file);
+        }
+    }
+
+    gtk_native_dialog_destroy(dialog);
+    g_object_unref(dialog);
+}
+
+/* OPEN */
+
+static void open_file(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+
+    GtkFileChooserNative *dialog =
+        gtk_file_chooser_native_new(
+            "Open File",
+            GTK_WINDOW(data),
+            GTK_FILE_CHOOSER_ACTION_OPEN,
+            "_Open",
+            "_Cancel"
+        );
+
+    g_signal_connect(
+        dialog, "response",
+        G_CALLBACK(open_file_response), data
+    );
+
+    gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
+/* SAVE TO FILE */
+
+static gboolean save_to_file(
+    GFile *file,
+    GtkWindow *window)
+{
+    (void)window;
+
+    GtkTextIter start, end;
+
+    gtk_text_buffer_get_bounds(
+        get_buffer(), &start, &end
+    );
+
+    char *contents = gtk_text_buffer_get_text(
+        get_buffer(), &start, &end, TRUE
+    );
+
+    GError *error = NULL;
+
+    gboolean success = g_file_replace_contents(
+        file,
+        contents,
+        strlen(contents),
+        NULL,
+        FALSE,
+        G_FILE_CREATE_REPLACE_DESTINATION,
+        NULL,
+        NULL,
+        &error
+    );
+
+    if (success)
+    {
+        g_set_object(&current_file, file);
+        update_title();
+
+        g_print("File saved successfully.\n");
+    }
+    else
+    {
+        g_warning(
+            "Save failed: %s", error->message
+        );
+
+        g_clear_error(&error);
+    }
+
+    g_free(contents);
+
+    return success;
+}
+
+/* SAVE AS RESPONSE */
+
+static void save_as_response(
+    GtkNativeDialog *dialog,
+    int response,
+    gpointer data)
+{
+    if (response == GTK_RESPONSE_ACCEPT)
+    {
+        GFile *file = gtk_file_chooser_get_file(
+            GTK_FILE_CHOOSER(dialog)
+        );
+
+        if (file != NULL)
+        {
+            save_to_file(file, GTK_WINDOW(data));
+
+            g_object_unref(file);
+        }
+    }
+
+    gtk_native_dialog_destroy(dialog);
+    g_object_unref(dialog);
+}
+
+/* SAVE AS */
+
+static void save_as(GtkWindow *window)
+{
+    GtkFileChooserNative *dialog =
+        gtk_file_chooser_native_new(
+            "Save As",
+            window,
+            GTK_FILE_CHOOSER_ACTION_SAVE,
+            "_Save",
+            "_Cancel"
+        );
+
+    if (current_file != NULL)
+    {
+        char *name = g_file_get_basename(current_file);
+
+        gtk_file_chooser_set_current_name(
+            GTK_FILE_CHOOSER(dialog), name
+        );
+
+        g_free(name);
+    }
+    else
+    {
+        gtk_file_chooser_set_current_name(
+            GTK_FILE_CHOOSER(dialog), "untitled.txt"
+        );
+    }
+
+    /* GTK 4 removed the old overwrite-confirmation setter. */
+
+    g_signal_connect(
+        dialog,
+        "response",
+        G_CALLBACK(save_as_response),
+        window
+    );
+
+    gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
+/* GTK MENU CALLBACK FOR SAVE AS */
+
+static void save_as_menu(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+
+    save_as(GTK_WINDOW(data));
+}
+
+/* SAVE */
+
+static void save_file(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+
+    if (current_file != NULL)
+    {
+        save_to_file(current_file, GTK_WINDOW(data));
+    }
+    else
+    {
+        save_as(GTK_WINDOW(data));
+    }
+}
+
+/* RENAME RESPONSE */
+
+static void rename_response(
+    GtkNativeDialog *dialog,
+    int response,
+    gpointer data)
+{
+    if (response == GTK_RESPONSE_ACCEPT)
+    {
+        GFile *destination = gtk_file_chooser_get_file(
+            GTK_FILE_CHOOSER(dialog)
+        );
+
+        if (destination != NULL)
+        {
+            if (current_file == NULL)
+            {
+                save_to_file(
+                    destination, GTK_WINDOW(data)
+                );
+            }
+            else if (!g_file_equal(current_file, destination))
+            {
+                GError *error = NULL;
+
+                if (g_file_move(
+                        current_file,
+                        destination,
+                        G_FILE_COPY_NONE,
+                        NULL,
+                        NULL,
+                        NULL,
+                        &error))
+                {
+                    g_set_object(
+                        &current_file, destination
+                    );
+
+                    update_title();
+                }
+                else
+                {
+                    g_warning(
+                        "Rename failed: %s", error->message
+                    );
+
+                    g_clear_error(&error);
+                }
+            }
+
+            g_object_unref(destination);
+        }
+    }
+
+    gtk_native_dialog_destroy(dialog);
+    g_object_unref(dialog);
+}
+
+/* RENAME */
+
+static void rename_file(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+
+    GtkFileChooserNative *dialog =
+        gtk_file_chooser_native_new(
+            "Rename File",
+            GTK_WINDOW(data),
+            GTK_FILE_CHOOSER_ACTION_SAVE,
+            "_Rename",
+            "_Cancel"
+        );
+
+    if (current_file != NULL)
+    {
+        char *name = g_file_get_basename(current_file);
+
+        gtk_file_chooser_set_current_name(
+            GTK_FILE_CHOOSER(dialog), name
+        );
+
+        g_free(name);
+    }
+    else
+    {
+        gtk_file_chooser_set_current_name(
+            GTK_FILE_CHOOSER(dialog), "untitled.txt"
+        );
+    }
+
+    g_signal_connect(
+        dialog, "response",
+        G_CALLBACK(rename_response), data
+    );
+
+    gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
+/* CLOSE */
+
+static void close_document(GtkWidget *widget, gpointer data)
+{
+    new_document(widget, data);
+}
+
+/* EXIT */
+
+static void exit_editor(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+
+    gtk_window_close(GTK_WINDOW(data));
+}
+
+/* =========================================
+   EDIT MENU
+   ========================================= */
+
+/* CUT */
+
+static void cut_text(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+    (void)data;
+
+    GdkClipboard *clipboard =
+        gdk_display_get_clipboard(gdk_display_get_default());
+
+    gtk_text_buffer_cut_clipboard(
+        get_buffer(), clipboard, TRUE
+    );
+}
+
+/* COPY */
+
+static void copy_text(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+    (void)data;
+
+    GdkClipboard *clipboard =
+        gdk_display_get_clipboard(gdk_display_get_default());
+
+    gtk_text_buffer_copy_clipboard(
+        get_buffer(), clipboard
+    );
+}
+
+/* PASTE */
+
+static void paste_text(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+    (void)data;
+
+    GdkClipboard *clipboard =
+        gdk_display_get_clipboard(gdk_display_get_default());
+
+    GtkTextBuffer *buffer = get_buffer();
+
+    GtkTextIter cursor;
+
+    gtk_text_buffer_get_iter_at_mark(
+        buffer,
+        &cursor,
+        gtk_text_buffer_get_insert(buffer)
+    );
+
+    gtk_text_buffer_paste_clipboard(
+        buffer, clipboard, &cursor, TRUE
+    );
+}
+
+/* UNDO */
+
+static void undo_text(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+    (void)data;
+
+    GtkTextBuffer *buffer = get_buffer();
+
+    if (gtk_text_buffer_get_can_undo(buffer))
+        gtk_text_buffer_undo(buffer);
+}
+
+/* REDO */
+
+static void redo_text(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+    (void)data;
+
+    GtkTextBuffer *buffer = get_buffer();
+
+    if (gtk_text_buffer_get_can_redo(buffer))
+        gtk_text_buffer_redo(buffer);
+}
+
+/* SELECT ALL */
+
+static void select_all(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+    (void)data;
+
+    GtkTextIter start, end;
+
+    gtk_text_buffer_get_bounds(
+        get_buffer(), &start, &end
+    );
+
+    gtk_text_buffer_select_range(
+        get_buffer(), &start, &end
+    );
+}
+
+/* =========================================
+   SEARCH MENU
+   ========================================= */
+
+/* FIND NEXT */
+
+static gboolean find_next(const char *query)
+{
+    if (query == NULL || *query == '\0')
+        return FALSE;
+
+    GtkTextBuffer *buffer = get_buffer();
+
+    GtkTextIter start;
+    GtkTextIter match_start;
+    GtkTextIter match_end;
+
+    gtk_text_buffer_get_iter_at_mark(
+        buffer,
+        &start,
+        gtk_text_buffer_get_insert(buffer)
+    );
+
+    gboolean found = gtk_text_iter_forward_search(
+        &start,
+        query,
+        GTK_TEXT_SEARCH_CASE_INSENSITIVE,
+        &match_start,
+        &match_end,
+        NULL
+    );
+
+    if (!found)
+    {
+        gtk_text_buffer_get_start_iter(buffer, &start);
+
+        found = gtk_text_iter_forward_search(
+            &start,
+            query,
+            GTK_TEXT_SEARCH_CASE_INSENSITIVE,
+            &match_start,
+            &match_end,
+            NULL
+        );
+    }
+
+    if (found)
+    {
+        gtk_text_buffer_select_range(
+            buffer, &match_start, &match_end
+        );
+
+        gtk_text_view_scroll_to_iter(
+            GTK_TEXT_VIEW(text_view),
+            &match_start,
+            0.1,
+            FALSE,
+            0.0,
+            0.0
+        );
+    }
+
+    return found;
+}
+
+/* FIND BUTTON */
+
+static void find_button_clicked(
+    GtkWidget *widget,
+    gpointer data)
+{
+    (void)widget;
+
+    GtkWidget *dialog = GTK_WIDGET(data);
+
+    GtkWidget *entry = g_object_get_data(
+        G_OBJECT(dialog), "search-entry"
+    );
+
+    const char *query = gtk_editable_get_text(
+        GTK_EDITABLE(entry)
+    );
+
+    if (!find_next(query))
+    {
+        GtkWidget *label = gtk_label_new("Text not found.");
+
+        GtkWidget *box = gtk_window_get_child(
+            GTK_WINDOW(dialog)
+        );
+
+        gtk_box_append(GTK_BOX(box), label);
+    }
+}
+
+/* FIND WINDOW */
+
+static void find_text(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+
+    GtkWidget *dialog = gtk_window_new();
+
+    gtk_window_set_title(GTK_WINDOW(dialog), "Find");
+
+    gtk_window_set_transient_for(
+        GTK_WINDOW(dialog), GTK_WINDOW(data)
+    );
+
+    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
+
+    gtk_window_set_default_size(
+        GTK_WINDOW(dialog), 350, 120
+    );
+
+    GtkWidget *box = gtk_box_new(
+        GTK_ORIENTATION_VERTICAL, 8
+    );
+
+    gtk_widget_set_margin_start(box, 10);
+    gtk_widget_set_margin_end(box, 10);
+    gtk_widget_set_margin_top(box, 10);
+    gtk_widget_set_margin_bottom(box, 10);
+
+    GtkWidget *entry = gtk_entry_new();
+
+    gtk_entry_set_placeholder_text(
+        GTK_ENTRY(entry), "Enter text to find..."
+    );
+
+    GtkWidget *button = gtk_button_new_with_label(
+        "Find Next"
+    );
+
+    g_object_set_data(
+        G_OBJECT(dialog), "search-entry", entry
+    );
+
+    g_signal_connect(
+        button,
+        "clicked",
+        G_CALLBACK(find_button_clicked),
+        dialog
+    );
+
+    gtk_box_append(GTK_BOX(box), entry);
+    gtk_box_append(GTK_BOX(box), button);
+
+    gtk_window_set_child(GTK_WINDOW(dialog), box);
+
+    gtk_window_present(GTK_WINDOW(dialog));
+}
+
+/* REPLACE ALL */
+
+static void replace_all(
+    const char *search,
+    const char *replacement)
+{
+    if (search == NULL || *search == '\0')
+        return;
+
+    GtkTextBuffer *buffer = get_buffer();
+
+    GtkTextIter start;
+    GtkTextIter match_start;
+    GtkTextIter match_end;
+
+    gtk_text_buffer_get_start_iter(buffer, &start);
+
+    while (gtk_text_iter_forward_search(
+        &start,
+        search,
+        GTK_TEXT_SEARCH_CASE_INSENSITIVE,
+        &match_start,
+        &match_end,
+        NULL))
+    {
+        int offset = gtk_text_iter_get_offset(&match_start);
+
+        gtk_text_buffer_delete(
+            buffer, &match_start, &match_end
+        );
+
+        gtk_text_buffer_get_iter_at_offset(
+            buffer, &match_start, offset
+        );
+
+        gtk_text_buffer_insert(
+            buffer, &match_start, replacement, -1
+        );
+
+        gtk_text_buffer_get_iter_at_offset(
+            buffer,
+            &start,
+            offset + (int)g_utf8_strlen(replacement, -1)
+        );
+    }
+}
+
+/* REPLACE BUTTON */
+
+static void replace_button_clicked(
+    GtkWidget *widget,
+    gpointer data)
+{
+    (void)widget;
+
+    GtkWidget *dialog = GTK_WIDGET(data);
+
+    GtkWidget *search_entry = g_object_get_data(
+        G_OBJECT(dialog), "search-entry"
+    );
+
+    GtkWidget *replace_entry = g_object_get_data(
+        G_OBJECT(dialog), "replace-entry"
+    );
+
+    const char *search = gtk_editable_get_text(
+        GTK_EDITABLE(search_entry)
+    );
+
+    const char *replacement = gtk_editable_get_text(
+        GTK_EDITABLE(replace_entry)
+    );
+
+    replace_all(search, replacement);
+}
+
+/* REPLACE WINDOW */
+
+static void replace_text(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+
+    GtkWidget *dialog = gtk_window_new();
+
+    gtk_window_set_title(
+        GTK_WINDOW(dialog), "Replace"
+    );
+
+    gtk_window_set_transient_for(
+        GTK_WINDOW(dialog), GTK_WINDOW(data)
+    );
+
+    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
+
+    gtk_window_set_default_size(
+        GTK_WINDOW(dialog), 350, 170
+    );
+
+    GtkWidget *box = gtk_box_new(
+        GTK_ORIENTATION_VERTICAL, 8
+    );
+
+    gtk_widget_set_margin_start(box, 10);
+    gtk_widget_set_margin_end(box, 10);
+    gtk_widget_set_margin_top(box, 10);
+    gtk_widget_set_margin_bottom(box, 10);
+
+    GtkWidget *search_entry = gtk_entry_new();
+
+    gtk_entry_set_placeholder_text(
+        GTK_ENTRY(search_entry), "Find text..."
+    );
+
+    GtkWidget *replace_entry = gtk_entry_new();
+
+    gtk_entry_set_placeholder_text(
+        GTK_ENTRY(replace_entry), "Replace with..."
+    );
+
+    GtkWidget *button = gtk_button_new_with_label(
+        "Replace All"
+    );
+
+    g_object_set_data(
+        G_OBJECT(dialog), "search-entry", search_entry
+    );
+
+    g_object_set_data(
+        G_OBJECT(dialog), "replace-entry", replace_entry
+    );
+
+    g_signal_connect(
+        button,
+        "clicked",
+        G_CALLBACK(replace_button_clicked),
+        dialog
+    );
+
+    gtk_box_append(GTK_BOX(box), search_entry);
+    gtk_box_append(GTK_BOX(box), replace_entry);
+    gtk_box_append(GTK_BOX(box), button);
+
+    gtk_window_set_child(GTK_WINDOW(dialog), box);
+
+    gtk_window_present(GTK_WINDOW(dialog));
+}
+
+/* =========================================
+   DISPLAY MENU
+   ========================================= */
+
+/* Apply the theme to popovers as well as the main window.
+   GTK popovers can have a separate CSS root, so styling only
+   window.dark-mode does not reliably reach their menu buttons. */
+static void set_menu_popovers_dark_mode(gboolean enabled)
+{
+    if (menu_popovers != NULL)
+    {
+        for (guint i = 0; i < menu_popovers->len; i++)
+        {
+            GtkWidget *popover = g_ptr_array_index(menu_popovers, i);
+
+            if (enabled)
+                gtk_widget_add_css_class(popover, "editor-dark-popover");
+            else
+                gtk_widget_remove_css_class(popover, "editor-dark-popover");
+        }
+    }
+
+    /* Style each menu button directly. This avoids depending on
+       CSS inheritance across GTK popover boundaries. */
+    if (menu_item_buttons != NULL)
+    {
+        for (guint i = 0; i < menu_item_buttons->len; i++)
+        {
+            GtkWidget *item = g_ptr_array_index(menu_item_buttons, i);
+
+            if (enabled)
+                gtk_widget_add_css_class(item, "editor-menu-item-dark");
+            else
+                gtk_widget_remove_css_class(item, "editor-menu-item-dark");
+        }
+    }
+}
+
+/* DARK MODE */
+
+static void dark_mode(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+
+    GtkWidget *window = GTK_WIDGET(data);
+
+    gtk_widget_add_css_class(window, "dark-mode");
+    set_menu_popovers_dark_mode(TRUE);
+}
+
+/* WHITE MODE */
+
+static void white_mode(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+
+    GtkWidget *window = GTK_WIDGET(data);
+
+    gtk_widget_remove_css_class(window, "dark-mode");
+    set_menu_popovers_dark_mode(FALSE);
+}
+
+/* =========================================
+   CSS THEME
+   ========================================= */
+
+static void setup_themes(void)
+{
+    static gboolean themes_initialized = FALSE;
+
+    if (themes_initialized)
+        return;
+
+    /* This function is called from activate(), after GTK has started. */
+    GdkDisplay *display = gdk_display_get_default();
+
+    if (display == NULL)
+        return;
+
+    const char *css =
+        "window.dark-mode {"
+        " background-color: #202124;"
+        " color: #f1f3f4;"
+        "}"
+        "window.dark-mode box {"
+        " background-color: #202124;"
+        " color: #f1f3f4;"
+        "}"
+        "window.dark-mode textview {"
+        " background-color: #202124;"
+        " color: #f1f3f4;"
+        "}"
+        "window.dark-mode textview text {"
+        " background-color: #202124;"
+        " color: #f1f3f4;"
+        "}"
+        "window.dark-mode scrolledwindow {"
+        " background-color: #202124;"
+        "}"
+        "window.dark-mode button {"
+        " background-color: #303134;"
+        " color: #ffffff;"
+        "}"
+        /* The class is placed directly on each popover because GTK
+           may render popovers in a separate CSS root. */
+        ".editor-dark-popover,"
+        ".editor-dark-popover contents {"
+        " background-color: #303134;"
+        " color: #ffffff;"
+        "}"
+        ".editor-dark-popover box {"
+        " background-color: #303134;"
+        " color: #ffffff;"
+        "}"
+        ".editor-dark-popover button {"
+        " background-color: #303134;"
+        " color: #ffffff;"
+        " border: 1px solid #5f6368;"
+        "}"
+        ".editor-dark-popover button label,"
+        ".editor-dark-popover label {"
+        " color: #ffffff;"
+        "}"
+        ".editor-dark-popover button:hover {"
+        " background-color: #45474a;"
+        " color: #ffffff;"
+        "}"
+        ".editor-dark-popover button:hover label {"
+        " color: #ffffff;"
+        "}"
+        /* Direct style for each menu button and its label. */
+        "button.editor-menu-item-dark {"
+        " background-color: #303134;"
+        " color: #ffffff;"
+        " border: 1px solid #5f6368;"
+        "}"
+        "button.editor-menu-item-dark label {"
+        " color: #ffffff;"
+        "}"
+        "button.editor-menu-item-dark:hover {"
+        " background-color: #45474a;"
+        " color: #ffffff;"
+        "}"
+        "button.editor-menu-item-dark:hover label {"
+        " color: #ffffff;"
+        "}"
+        "window.dark-mode entry {"
+        " background-color: #303134;"
+        " color: #ffffff;"
+        "}";
+
+    GtkCssProvider *provider = gtk_css_provider_new();
+
+    gtk_css_provider_load_from_data(provider, css, -1);
+
+    gtk_style_context_add_provider_for_display(
+        display,
+        GTK_STYLE_PROVIDER(provider),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION
+    );
+
+    g_object_unref(provider);
+    themes_initialized = TRUE;
+}
+
+/* =========================================
+   MENU CREATION
+   ========================================= */
+
+static void add_menu_item(
+    GtkWidget *menu,
+    const char *label,
+    GCallback callback,
+    gpointer data)
+{
+    /*
+     * Give the menu label its own explicit foreground color.
+     * The popover buttons in the current GTK theme are being drawn
+     * with a white background, while CSS color inheritance is not
+     * reaching their labels. Pango markup sets the text color directly.
+     */
+    GtkWidget *button = gtk_button_new();
+    GtkWidget *item_label = gtk_label_new(NULL);
+    char *item_markup = g_markup_printf_escaped(
+        "<span foreground=\"#202124\">%s</span>", label
+    );
+
+    gtk_label_set_markup(GTK_LABEL(item_label), item_markup);
+    g_free(item_markup);
+
+    gtk_button_set_child(GTK_BUTTON(button), item_label);
+    gtk_widget_set_halign(button, GTK_ALIGN_FILL);
+
+    if (menu_item_buttons == NULL)
+        menu_item_buttons = g_ptr_array_new();
+
+    g_ptr_array_add(menu_item_buttons, button);
+
+    if (main_window != NULL &&
+        gtk_widget_has_css_class(main_window, "dark-mode"))
+    {
+        gtk_widget_add_css_class(button, "editor-menu-item-dark");
+    }
+
+    g_signal_connect(
+        button, "clicked", callback, data
+    );
+
+    gtk_box_append(GTK_BOX(menu), button);
+}
+
+static GtkWidget *create_menu(
+    GtkWidget *menu_bar,
+    const char *label)
+{
+    GtkWidget *button = gtk_menu_button_new();
+    GtkWidget *popover = gtk_popover_new();
+
+    GtkWidget *menu = gtk_box_new(
+        GTK_ORIENTATION_VERTICAL, 2
+    );
+
+    gtk_menu_button_set_label(
+        GTK_MENU_BUTTON(button), label
+    );
+
+    gtk_widget_set_margin_start(menu, 5);
+    gtk_widget_set_margin_end(menu, 5);
+    gtk_widget_set_margin_top(menu, 5);
+    gtk_widget_set_margin_bottom(menu, 5);
+
+    gtk_popover_set_child(
+        GTK_POPOVER(popover), menu
+    );
+
+    if (menu_popovers == NULL)
+        menu_popovers = g_ptr_array_new();
+
+    g_ptr_array_add(menu_popovers, popover);
+
+    if (main_window != NULL &&
+        gtk_widget_has_css_class(main_window, "dark-mode"))
+    {
+        gtk_widget_add_css_class(popover, "editor-dark-popover");
+    }
+
+    gtk_menu_button_set_popover(
+        GTK_MENU_BUTTON(button), popover
+    );
+
+    gtk_box_append(
+        GTK_BOX(menu_bar), button
+    );
+
+    return menu;
+}
+
+/* =========================================
+   MAIN WINDOW
+   ========================================= */
+
+static void activate(
+    GtkApplication *app,
+    gpointer data)
+{
+    (void)data;
+
+    /* GTK is initialized here, so the display is available. */
+    setup_themes();
+
+    GtkWidget *main_box;
+    GtkWidget *menu_bar;
+    GtkWidget *scrolled;
+
+    GtkWidget *file_menu;
+    GtkWidget *edit_menu;
+    GtkWidget *search_menu;
+    GtkWidget *display_menu;
+
+    main_window = gtk_application_window_new(app);
+
+    gtk_window_set_title(
+        GTK_WINDOW(main_window), "MyTextEditor"
+    );
+
+    gtk_window_set_default_size(
+        GTK_WINDOW(main_window), 900, 600
+    );
+
+    /* Main layout */
+
+    main_box = gtk_box_new(
+        GTK_ORIENTATION_VERTICAL, 0
+    );
+
+    /* Menu bar */
+
+    menu_bar = gtk_box_new(
+        GTK_ORIENTATION_HORIZONTAL, 5
+    );
+
+    gtk_widget_set_margin_start(menu_bar, 5);
+    gtk_widget_set_margin_top(menu_bar, 3);
+    gtk_widget_set_margin_bottom(menu_bar, 3);
+
+    /* =====================================
+       FILE MENU
+       ===================================== */
+
+    file_menu = create_menu(menu_bar, "File");
+
+    add_menu_item(file_menu, "New",
+                  G_CALLBACK(new_document), main_window);
+
+    add_menu_item(file_menu, "Open",
+                  G_CALLBACK(open_file), main_window);
+
+    add_menu_item(file_menu, "Save",
+                  G_CALLBACK(save_file), main_window);
+
+    add_menu_item(file_menu, "Save As",
+                  G_CALLBACK(save_as_menu), main_window);
+
+    add_menu_item(file_menu, "Rename",
+                  G_CALLBACK(rename_file), main_window);
+
+    add_menu_item(file_menu, "Close",
+                  G_CALLBACK(close_document), main_window);
+
+    add_menu_item(file_menu, "Exit",
+                  G_CALLBACK(exit_editor), main_window);
+
+    /* =====================================
+       EDIT MENU
+       ===================================== */
+
+    edit_menu = create_menu(menu_bar, "Edit");
+
+    add_menu_item(edit_menu, "Cut",
+                  G_CALLBACK(cut_text), NULL);
+
+    add_menu_item(edit_menu, "Copy",
+                  G_CALLBACK(copy_text), NULL);
+
+    add_menu_item(edit_menu, "Paste",
+                  G_CALLBACK(paste_text), NULL);
+
+    add_menu_item(edit_menu, "Undo",
+                  G_CALLBACK(undo_text), NULL);
+
+    add_menu_item(edit_menu, "Redo",
+                  G_CALLBACK(redo_text), NULL);
+
+    add_menu_item(edit_menu, "Select All",
+                  G_CALLBACK(select_all), NULL);
+
+    /* =====================================
+       SEARCH MENU
+       ===================================== */
+
+    search_menu = create_menu(menu_bar, "Search");
+
+    add_menu_item(search_menu, "Find",
+                  G_CALLBACK(find_text), main_window);
+
+    add_menu_item(search_menu, "Replace",
+                  G_CALLBACK(replace_text), main_window);
+
+    /* =====================================
+       DISPLAY MENU
+       ===================================== */
+
+    display_menu = create_menu(menu_bar, "Display");
+
+    add_menu_item(display_menu, "Dark Mode",
+                  G_CALLBACK(dark_mode), main_window);
+
+    add_menu_item(display_menu, "White Mode",
+                  G_CALLBACK(white_mode), main_window);
+
+    gtk_box_append(
+        GTK_BOX(main_box), menu_bar
+    );
+
+    /* =====================================
+       TEXT EDITING AREA
+       ===================================== */
+
+    scrolled = gtk_scrolled_window_new();
+
+    gtk_widget_set_hexpand(scrolled, TRUE);
+    gtk_widget_set_vexpand(scrolled, TRUE);
+
+    text_view = gtk_text_view_new();
+
+    gtk_text_view_set_wrap_mode(
+        GTK_TEXT_VIEW(text_view),
+        GTK_WRAP_WORD
+    );
+
+    gtk_text_view_set_left_margin(
+        GTK_TEXT_VIEW(text_view), 10
+    );
+
+    gtk_text_view_set_top_margin(
+        GTK_TEXT_VIEW(text_view), 10
+    );
+
+    gtk_text_buffer_set_enable_undo(
+        get_buffer(), TRUE
+    );
+
+    gtk_scrolled_window_set_child(
+        GTK_SCROLLED_WINDOW(scrolled),
+        text_view
+    );
+
+    gtk_box_append(
+        GTK_BOX(main_box), scrolled
+    );
+
+    gtk_window_set_child(
+        GTK_WINDOW(main_window), main_box
+    );
+
+    gtk_window_present(GTK_WINDOW(main_window));
+}
+
+/* =========================================
+   START APPLICATION
+   ========================================= */
+
+int gui_run(int argc, char **argv)
+{
+    GtkApplication *app;
+
+    app = gtk_application_new(
+        "com.mytexteditor.app",
+        G_APPLICATION_DEFAULT_FLAGS
+    );
+
+    g_signal_connect(
+        app,
+        "activate",
+        G_CALLBACK(activate),
+        NULL
+    );
+
+    int status = g_application_run(
+        G_APPLICATION(app),
+        argc,
+        argv
+    );
+
+    g_object_unref(app);
+
+    g_clear_object(&current_file);
+
+    return status;
+}
+
